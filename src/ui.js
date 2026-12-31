@@ -900,15 +900,18 @@ export class UIManager {
     }
     if (!s.alive) {
       const elim = s.respawnEnabled === false;
-      const modeKey = `${elim ? 'elim' : 'resp'}:${modeId}`;
+      const spec = s.spectate;
+      const modeKey = `${elim ? 'elim' : 'resp'}:${modeId}:${spec ? `${spec.name}:${spec.team}` : ''}`;
       if (this._respawnModeKey !== modeKey) {
         this._respawnModeKey = modeKey;
         this.el['respawn-overlay'].classList.toggle('is-eliminated', elim);
-        this.el['respawn-title'].textContent = 'ANDA TUMBANG';
+        this.el['respawn-title'].textContent = spec ? 'MENONTON' : 'ANDA TUMBANG';
         if (elim) {
-          this.el['respawn-desc'].textContent = 'Tidak ada respawn di mode ini. Amati rekan satu tim dan tunggu ronde berikutnya.';
+          this.el['respawn-desc'].textContent = spec
+            ? `${spec.name} — ${TEAM[spec.team]?.long || spec.team}. Amati sisa pasukan sampai ronde selesai.`
+            : 'Tidak ada respawn di mode ini. Amati rekan satu tim dan tunggu ronde berikutnya.';
           this.el['respawn-timer-box'].style.display = 'none';
-          this.el['respawn-hint'].textContent = 'RONDE BERIKUTNYA — SEMUA OPERATOR PULIH.';
+          this.el['respawn-hint'].textContent = spec ? 'Q / E ATAU KLIK KIRI — GANTI TARGET' : 'RONDE BERIKUTNYA — SEMUA OPERATOR PULIH.';
         } else {
           this.el['respawn-desc'].textContent = 'Dukungan medis sedang menuju posisi Anda. Tetap tenang dan amati situasi.';
           this.el['respawn-timer-box'].style.display = '';

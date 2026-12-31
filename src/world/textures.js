@@ -494,6 +494,26 @@ export function generateTextures() {
   T.leafTree = toTexture(drawTreeCrown(), { alpha: true, repeat: false, aniso: 2 });
   T.grassTuft = toTexture(drawGrassTuft(), { alpha: true, repeat: false, aniso: 2 });
   T.riceTuft = toTexture(drawRiceTuft(), { alpha: true, repeat: false, aniso: 2 });
+  // peta variasi kekasaran / grain (tileable fbm) + normal air bergelombang
+  const roughCv = pixelTexture(256, (u, v) => {
+    const a = fbm(u, v, 4, 4, 4, 71);
+    const b = fbm(u, v, 13, 13, 2, 173);
+    const val = Math.round((0.6 + 0.4 * a) * (0.82 + 0.18 * b) * 255);
+    return [val, val, val];
+  });
+  T.rough = toTexture(roughCv, { aniso: 2 });
+  T.rough.colorSpace = THREE.NoColorSpace;
+  T.detail = T.rough;
+  const wnCv = pixelTexture(128, (u, v) => {
+    const e = 1 / 128;
+    const h = (x, y) => fbm(x, y, 5, 5, 3, 211);
+    const nx = -(h(u + e, v) - h(u - e, v)) * 4.2;
+    const ny = -(h(u, v + e) - h(u, v - e)) * 4.2;
+    const nz = 1, l = Math.hypot(nx, ny, nz);
+    return [Math.round((nx / l * 0.5 + 0.5) * 255), Math.round((ny / l * 0.5 + 0.5) * 255), Math.round((nz / l * 0.5 + 0.5) * 255)];
+  });
+  T.waterNormal = toTexture(wnCv, { aniso: 2 });
+  T.waterNormal.colorSpace = THREE.NoColorSpace;
   return T;
 }
 

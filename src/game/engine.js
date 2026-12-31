@@ -7,6 +7,13 @@ import { createSky } from '../core/sky.js';
 import { NavGrid } from './navigation.js';
 import { Effects } from './effects.js';
 import { createSoldier, createWeaponView, getMarkerMaterial } from './models.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import {
   WEAPONS, WEAPON_ORDER, DIFFICULTY, TEAM, SCORE_LIMIT, MATCH_TIME, RESPAWN_TIME, MODES, MODE_ORDER,
   ALLY_COUNT, ENEMY_COUNT, SQUAD, loadProfile, saveProfile,
@@ -28,6 +35,32 @@ function gauss() {
   _gaussSpare = m * Math.sin(TAU * v);
   return m * Math.cos(TAU * v);
 }
+
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uContrast: { value: 1.07 }, uSaturation: { value: 1.1 }, uVignette: { value: 0.24 },
+    uShadow: { value: new THREE.Vector3(0.93, 1.0, 1.09) },
+    uHighlight: { value: new THREE.Vector3(1.05, 1.01, 0.95) },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float uContrast, uSaturation, uVignette;
+    uniform vec3 uShadow, uHighlight;
+    varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+      c.rgb *= mix(vec3(1.0), uShadow, 1.0 - smoothstep(0.0, 0.55, l));
+      c.rgb *= mix(vec3(1.0), uHighlight, smoothstep(0.45, 1.0, l));
+      c.rgb = (c.rgb - 0.5) * uContrast + 0.5;
+      c.rgb = mix(vec3(l), c.rgb, uSaturation);
+      float d = length(vUv - 0.5);
+      c.rgb *= 1.0 - uVignette * smoothstep(0.25, 0.72, d);
+      gl_FragColor = vec4(clamp(c.rgb, 0.0, 1.0), c.a);
+    }`,
+};
 function angleDiff(target, current) {
   let d = (target - current + Math.PI) % TAU;
   if (d < 0) d += TAU;
@@ -105,6 +138,10 @@ export class GameEngine {
     this.timeTotal = MATCH_TIME;
     this.bom = null;
     this.wilayah = null;
+    this._spectateEntity = null;
+    this._spectateIndex = 0;
+    this._spectateInit = false;
+    this._spectatePos = new THREE.Vector3();
     this._objGroup = null;
     this._bomBeepAt = 0;
     this._loadToken = 0;
@@ -133,6 +170,10 @@ export class GameEngine {
     this._menuRenderAcc = 0;
     this._sunDir = new THREE.Vector3(0.45, 0.5, 0.74).normalize();
     this._envRT = null;
+    this.composer = null;
+    this._postBloom = null;
+    this._postBokeh = null;
+    this._postGrade = null;
     this.fill = null;
     this.flashTimer = 0;
     this.kick = 0;
@@ -172,9 +213,14 @@ export class GameEngine {
   }
 
   _initViewScene() {
+    RectAreaLightUniformsLib.init();
     this.viewScene.add(new THREE.AmbientLight(0xd8d6cc, 0.78));
-    const key = new THREE.DirectionalLight(0xfff0d6, 3.7);
+    const key = new THREE.DirectionalLight(0xfff0d6, 2.6);
     key.position.set(-1.4, 2.6, 1.6); this.viewScene.add(key);
+    // softbox utama: area light besar memberi highlight lebar dan lembut di senjata/tangan
+    const softbox = new THREE.RectAreaLight(0xffe6c8, 3.8, 5.2, 3.2);
+    softbox.position.set(-1.6, 2.8, 2.0); softbox.lookAt(0, 0, 0);
+    this.viewScene.add(softbox);
     const rim = new THREE.DirectionalLight(0x9fb7d0, 2.1);
     rim.position.set(2.2, 0.4, -1.4); this.viewScene.add(rim);
     const low = new THREE.DirectionalLight(0xc89a66, 0.72);
@@ -208,6 +254,10 @@ export class GameEngine {
       this.input.keys.add(e.code);
       if (e.repeat) return;
       if (this.paused) return;
+      if (this.player && !this.player.alive && this.rules && this.rules.respawn === false) {
+        if (e.code === 'KeyQ') { this._cycleSpectate(-1); e.preventDefault(); return; }
+        if (e.code === 'KeyE') { this._cycleSpectate(1); e.preventDefault(); return; }
+      }
       if (e.code === 'Space') this.input.jumpQueued = true;
       else if (e.code === 'KeyC' || e.code === 'ControlLeft') this._toggleCrouch();
       else if (e.code === 'KeyR') this._startReload();
@@ -222,6 +272,9 @@ export class GameEngine {
     };
     this._onMouseDown = (e) => {
       if (this.mode !== 'playing' || this.paused) return;
+      if (this.player && !this.player.alive && this.rules && this.rules.respawn === false && e.button === 0) {
+        this._cycleSpectate(1); return;
+      }
       const ok = this._locked || this.forceInput;
       if (!ok) return;
       if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
@@ -294,6 +347,36 @@ export class GameEngine {
     const pr = Math.max(0.5, this._qualityDpr() * this._resolutionScale);
     r.setPixelRatio(pr);
     r.setSize(this._renderW, this._renderH, false);
+    if (this.composer) {
+      this.composer.setPixelRatio(pr);
+      this.composer.setSize(this._renderW, this._renderH);
+    }
+  }
+
+  _initPost() {
+    if (this.composer) { try { this.composer.dispose?.(); } catch { /* sudah dibersihkan */ } this.composer = null; }
+    if (!this.scene) return;
+    const composer = new EffectComposer(this.renderer);
+    composer.setPixelRatio(this.renderer.getPixelRatio());
+    composer.setSize(this._renderW, this._renderH);
+    const bokeh = new BokehPass(this.scene, this.camera, { focus: 24, aperture: 0.00007, maxblur: 0.0035 });
+    const bloom = new UnrealBloomPass(new THREE.Vector2(this._renderW, this._renderH), 0.24, 0.5, 0.8);
+    const grade = new ShaderPass(GradeShader);
+    composer.addPass(new RenderPass(this.scene, this.camera));
+    composer.addPass(bokeh);
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+    composer.addPass(grade);
+    this.composer = composer;
+    this._postBokeh = bokeh; this._postBloom = bloom; this._postGrade = grade;
+    this._applyPostQuality();
+  }
+
+  _applyPostQuality() {
+    const on = this.settings.quality !== 'rendah';
+    if (this._postBloom) this._postBloom.enabled = on;
+    if (this._postGrade) this._postGrade.enabled = on;
+    if (this._postBokeh) this._postBokeh.enabled = this.settings.quality === 'tinggi';
   }
 
   _applyQuality(force = false) {
@@ -332,6 +415,14 @@ export class GameEngine {
     r.shadowMap.autoUpdate = false;
     if (shadow) r.shadowMap.needsUpdate = true;
     this._applyEnvironment();
+    this._applyPostQuality();
+    const kit = getKit();
+    for (const name of ['water', 'waterMuddy']) {
+      const wm = kit.materials[name];
+      if (!wm || !wm.userData.water) continue;
+      const tr = this.settings.quality === 'rendah' ? 0 : this.settings.quality === 'tinggi' ? 0.36 : 0.22;
+      if (wm.transmission !== tr) { wm.transmission = tr; wm.needsUpdate = true; }
+    }
     if (force) { this._resolutionScale = 1; this._perfTimer = 0; this._perfThreshold = 1.0; this._perfGood = 0; this._shadowDirty = true; }
     this._applyRenderSize();
     if (this.audio) this.audio.setVolume(this.settings.volume);
@@ -416,6 +507,8 @@ export class GameEngine {
   /* ================================================================ */
 
   _teardownWorld() {
+    if (this.composer) { try { this.composer.dispose?.(); } catch { /* sudah dibersihkan */ } this.composer = null; }
+    this._postBloom = null; this._postBokeh = null; this._postGrade = null;
     this._disposeGrenades();
     this._clearObjectives();
     if (this._envRT) { this._envRT.dispose(); this._envRT = null; }
@@ -499,12 +592,16 @@ export class GameEngine {
       this.effects.addSmokeEmitter(new THREE.Vector3(25.0, 10.3, 9.3), { rate: 1.4, size: 1.7, life: 5.2, color: 0x554c45 });
       this.effects.addSmokeEmitter(new THREE.Vector3(-41.9, 11.8, 38.9), { rate: 1.5, size: 2.0, life: 5.8, color: 0x574b43 });
       this.effects.addSmokeEmitter(new THREE.Vector3(41.9, 11.2, -38.9), { rate: 1.4, size: 1.9, life: 5.6, color: 0x5a4c42 });
+      // uap bervolume di sekitar cerobong
+      this.effects.addSmokeEmitter(new THREE.Vector3(-25.3, 14.8, -25.1), { rate: 2.2, size: 1.45, life: 4.6, color: 0xd9d3c7, alpha: 0.2, windX: 0.32, windZ: 0.16, grow: 2.8 });
+      this.effects.addSmokeEmitter(new THREE.Vector3(25.0, 10.0, 9.3), { rate: 1.8, size: 1.15, life: 3.8, color: 0xdedad0, alpha: 0.18, windX: 0.22, windZ: 0.08, grow: 2.6 });
     }
     this.mapLoaded = true;
     this.loadMs = performance.now() - t0;
     this.menuT = 0;
     this._shadowTimer = 0; this._shadowDirty = true;
     this.audio?.setAmbient(id);
+    this._initPost();
     this._applyQuality(true);
     // Panaskan kompilasi shader (dunia + viewmodel) selagi layar memuat masih menutup,
     // supaya awal operasi tidak tersendat pada frame-frame pertama.
@@ -1132,6 +1229,30 @@ export class GameEngine {
     const cam = this.camera;
     cam.rotation.order = 'YXZ';
     if (!p.alive) {
+      if (this.rules?.respawn === false) {
+        const list = this._spectateTargets();
+        if (list.length) {
+          if (!this._spectateEntity || !this._spectateEntity.alive || !list.includes(this._spectateEntity)) {
+            this._spectateIndex = clamp(this._spectateIndex, 0, list.length - 1);
+            this._spectateEntity = list[this._spectateIndex];
+            this._spectateInit = false;
+          }
+          const e = this._spectateEntity, yaw = e.yaw || 0;
+          const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+          const tx = e.pos.x - fx * 3.4 + rx * 0.7, ty = e.pos.y + 2.15, tz = e.pos.z - fz * 3.4 + rz * 0.7;
+          if (!this._spectateInit) { this._spectatePos.set(tx, ty, tz); this._spectateInit = true; }
+          else {
+            const k = 1 - Math.exp(-8 * dt);
+            this._spectatePos.x += (tx - this._spectatePos.x) * k;
+            this._spectatePos.y += (ty - this._spectatePos.y) * k;
+            this._spectatePos.z += (tz - this._spectatePos.z) * k;
+          }
+          cam.position.copy(this._spectatePos);
+          cam.lookAt(e.pos.x, e.pos.y + 1.28, e.pos.z);
+          if (Math.abs(cam.fov - 68) > 0.01) { cam.fov = 68; cam.updateProjectionMatrix(); }
+          return;
+        }
+      }
       const k = clamp(p.deathT / 0.65, 0, 1);
       const ease = k * k * (3 - 2 * k);
       const right = _v1.set(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
@@ -1170,6 +1291,23 @@ export class GameEngine {
     cam.rotation.set(p.pitch + sy + this.shakePitch, p.yaw + sx, -p.lean * 0.085 + roll + (-p.vel.x * rightX - p.vel.z * rightZ) * 0.0025);
     this.shakePitch = 0;
     cam.updateMatrixWorld();
+  }
+
+  _spectateTargets() {
+    const alive = this.bots.filter((b) => b.alive);
+    return [...alive.filter((b) => b.team === 'garuda'), ...alive.filter((b) => b.team === 'naga')];
+  }
+
+  _cycleSpectate(dir = 1) {
+    const p = this.player; if (!p || p.alive) return;
+    const list = this._spectateTargets();
+    if (!list.length) { this._spectateEntity = null; return; }
+    let idx = this._spectateEntity ? list.indexOf(this._spectateEntity) : -1;
+    idx = (idx + dir + list.length) % list.length;
+    this._spectateIndex = idx;
+    this._spectateEntity = list[idx];
+    this._spectateInit = false;
+    this.ui?.notice?.(`MENONTON ${list[idx].name}`, 'info');
   }
 
   addShake(strength = 0.3, duration = 0.2) {
@@ -1481,6 +1619,8 @@ export class GameEngine {
     antenna.position.set(-0.17, 0.48, -0.11); g.add(antenna);
     const light = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff3a2c, toneMapped: false }));
     light.position.set(0.12, 0.31, 0.1); g.add(light);
+    const glow = new THREE.PointLight(0xff4a32, 2.2, 5, 2);
+    glow.position.set(0.1, 0.36, 0.1); g.add(glow);
     g.userData.light = light;
     g.visible = false;
     return g;
@@ -1502,12 +1642,26 @@ export class GameEngine {
     );
     beam.position.y = 1.6; beam.renderOrder = 2;
     const tag = this._makeObjectiveLabel(p.label);
-    tag.position.set(0, kind === 'bomb' ? 2.55 : 2.8, 0);
+    tag.position.set(0, kind === 'bomb' ? 2.55 : 4.55, 0);
     g.add(ring, beam, tag);
+    // lampu praktis di titik objektif
+    const light = new THREE.PointLight(kind === 'bomb' ? 0xffb46a : 0xffcd8a, kind === 'bomb' ? 4.5 : 3.2, 9, 2);
+    light.position.set(0, kind === 'bomb' ? 2.2 : 3.1, 0);
+    g.add(light);
+    let flag = null, flagMat = null;
+    if (kind === 'zones') {
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x7a7f82, roughness: 0.42, metalness: 0.72, envMapIntensity: 0.8 });
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 4.4, 8), poleMat);
+      pole.position.y = 2.2; pole.castShadow = true; g.add(pole);
+      flagMat = new THREE.MeshStandardMaterial({ color: 0xffcd8a, roughness: 0.82, metalness: 0.02, side: THREE.DoubleSide, emissive: 0x2a2112, emissiveIntensity: 0.35 });
+      flag = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 0.82, 6, 3), flagMat);
+      flag.position.set(0.76, 3.72, 0); flag.castShadow = true; flag.receiveShadow = false;
+      g.add(flag);
+    }
     this._objGroup.add(g);
     return {
       x: p.x, z: p.z, label: p.label, r, group: g, ring, beam, tag,
-      owner: null, progress: 0, progressTeam: null, presentG: 0, presentN: 0,
+      owner: null, progress: 0, progressTeam: null, presentG: 0, presentN: 0, light, flag, flagMat,
     };
   }
 
@@ -1532,7 +1686,10 @@ export class GameEngine {
         phase: 'live', site: null, planted: false, plantedAt: 0,
         plantProgress: 0, plantSite: null, plantSource: null, defuseProgress: 0,
         bombTimer: 0, roundEndAt: 0, roundWinner: null, roundReason: null,
+        carrier: null, dropPos: null, dropVisual: null,
       };
+      this.bom.dropVisual = this._makeBombDevice();
+      this._objGroup.add(this.bom.dropVisual);
       this.scores = { garuda: 0, naga: 0 };
     } else if (this.modeId === 'wilayah') {
       const zones = this._resolveObjectivePoints('zones').map((p) => this._placeObjectiveVisual(p, 'zones', rules.zoneRadius));
@@ -1554,6 +1711,14 @@ export class GameEngine {
         s.ring.material.opacity = active || live ? 0.92 : 0.52;
         s.beam.material.opacity = live ? 0.34 : (active ? 0.3 : 0.14);
         if (s.device) s.device.visible = !!(bom.planted && bom.site === s);
+        if (s.light) {
+          s.light.color.setHex(live ? 0xff5a3c : active ? 0xffb46a : 0xffd49a);
+          s.light.intensity = live ? 8 : active ? 5 : 2.4;
+        }
+      }
+      if (bom.dropVisual) {
+        bom.dropVisual.visible = !!(bom.phase === 'live' && !bom.planted && bom.dropPos);
+        if (bom.dropPos) bom.dropVisual.position.set(bom.dropPos.x, 0.02, bom.dropPos.z);
       }
     } else if (this.modeId === 'wilayah' && this.wilayah) {
       const cols = { garuda: 0x7fe0b6, naga: 0xff6a55 };
@@ -1565,6 +1730,15 @@ export class GameEngine {
         z.beam.scale.y = sy; z.beam.position.y = 1.6 * sy;
         z.beam.material.opacity = z.owner ? 0.32 : 0.16 + 0.2 * k;
         z.ring.material.opacity = z.owner ? 0.9 : 0.55 + 0.3 * k;
+        if (z.flagMat) {
+          z.flagMat.color.setHex(c);
+          z.flagMat.emissive.setHex(z.owner ? c : 0x2a2112);
+          z.flagMat.emissiveIntensity = z.owner ? 0.18 : 0.35;
+        }
+        if (z.flag) {
+          z.flag.rotation.y = Math.sin(performance.now() * 0.002 + z.x * 0.7) * 0.12;
+        }
+        if (z.light) { z.light.color.setHex(c); z.light.intensity = z.owner ? 8 : 2.6; }
       }
     }
   }
@@ -1580,6 +1754,7 @@ export class GameEngine {
     p.stats.streak = 0;
     this._clearInput();
     this.hitStats.lastHitAt = 0; this.flashTimer = 0; this.kick = 0;
+    this._spectateEntity = null; this._spectateIndex = 0; this._spectateInit = false;
     this.ui?.setScope?.(false, 0);
   }
 
@@ -1589,6 +1764,7 @@ export class GameEngine {
     bom.phase = 'live'; bom.site = null; bom.planted = false; bom.plantedAt = 0;
     bom.plantProgress = 0; bom.plantSite = null; bom.plantSource = null; bom.defuseProgress = 0;
     bom.bombTimer = 0; bom.roundEndAt = 0; bom.roundWinner = null; bom.roundReason = null;
+    bom.carrier = null; bom.dropPos = null;
     bom.attackTeam = round % 2 === 1 ? 'garuda' : 'naga';
     bom.defendTeam = bom.attackTeam === 'garuda' ? 'naga' : 'garuda';
     this.timeLeft = this.rules.roundTime; this.timeTotal = this.rules.roundTime;
@@ -1602,6 +1778,10 @@ export class GameEngine {
       if (b.team === bom.attackTeam) b.ai.siteIdx = (ai++) % bom.sites.length;
       else b.ai.siteIdx = (di++) % bom.sites.length;
     }
+    const attackers = bom.attackTeam === 'garuda'
+      ? [this.player, ...this.bots.filter((b) => b.team === 'garuda' && b.alive)]
+      : this.bots.filter((b) => b.team === 'naga' && b.alive);
+    bom.carrier = attackers.find((e) => e && e.alive) || null;
     this.introUntil = now + (initial ? 1600 : 1400);
     this._bomBeepAt = 0;
     this._refreshObjectiveVisuals();
@@ -1609,9 +1789,10 @@ export class GameEngine {
     const attacking = bom.attackTeam === 'garuda';
     this.ui?.announce?.(
       initial ? 'RONDE 1' : `RONDE ${round}`,
-      `${attacking ? 'GARUDA MENYERANG' : 'NAGA MENYERANG'} — ${attacking ? 'PASANG BOM DI SITUS A/B' : 'JINAKKAN BOM'}`,
+      `${attacking ? 'GARUDA MENYERANG' : 'NAGA MENYERANG'} — ${attacking ? 'ANDA MEMBAWA BOM · PASANG DI SITUS A/B' : 'JINAKKAN BOM · JAGA SITUS'}`,
       attacking ? 'good' : 'danger', 2100,
     );
+    if (attacking) this.ui?.notice?.('BOM DI TANGANMU — TAHAN F DI SITUS A/B', 'good');
     this.audio?.radio?.();
   }
 
@@ -1630,6 +1811,7 @@ export class GameEngine {
     const bom = this.bom; if (!bom || bom.planted) return;
     bom.planted = true; bom.phase = 'planted'; bom.site = site; bom.plantedAt = now;
     bom.plantProgress = 1; bom.defuseProgress = 0; bom.plantSource = null;
+    bom.carrier = null; bom.dropPos = null;
     bom.bombTimer = this.rules.bombTime;
     this.timeLeft = bom.bombTimer; this.timeTotal = this.rules.bombTime;
     this._bomBeepAt = 0;
@@ -1691,14 +1873,14 @@ export class GameEngine {
       this.timeLeft = Math.max(0, this.timeLeft - dt);
       // --- penanaman bom ---
       let planterSite = null, source = null;
-      if (p.alive && p.team === bom.attackTeam && this.input.keys.has('KeyF') && pSpeed < 1.7) {
+      if (p.alive && p.team === bom.attackTeam && bom.carrier === p && this.input.keys.has('KeyF') && pSpeed < 1.7) {
         const near = bom.sites.find((s) => Math.hypot(p.pos.x - s.x, p.pos.z - s.z) <= s.r + 0.9);
         if (near) { planterSite = near; source = 'player'; }
       }
       if (!planterSite) {
         let bestD = Infinity;
         for (const b of this.bots) {
-          if (!b.alive || b.team !== bom.attackTeam || b.ai.target) continue;
+          if (!b.alive || b.team !== bom.attackTeam || b.ai.target || bom.carrier !== b) continue;
           for (const s of bom.sites) {
             const d = Math.hypot(b.pos.x - s.x, b.pos.z - s.z);
             if (d <= s.r + 0.35 && d < bestD) { bestD = d; planterSite = s; source = b; }
@@ -1714,6 +1896,19 @@ export class GameEngine {
         bom.plantSource = null;
         bom.plantProgress = Math.max(0, bom.plantProgress - dt * 1.8);
         if (bom.plantProgress <= 0) bom.plantSite = null;
+      }
+      // bom yang jatuh bisa diambil kembali oleh penyerang
+      if (!bom.carrier && bom.dropPos) {
+        for (const e of [p, ...this.bots]) {
+          if (!e || !e.alive || e.team !== bom.attackTeam) continue;
+          if (Math.hypot(e.pos.x - bom.dropPos.x, e.pos.z - bom.dropPos.z) <= 1.8) {
+            bom.carrier = e; bom.dropPos = null;
+            this.ui?.notice?.(e.isPlayer ? 'BOM DIAMBIL' : 'BOM DIAMBIL REKAN', e.isPlayer ? 'good' : 'info');
+            this.audio?.switchWeapon?.();
+            this._refreshObjectiveVisuals();
+            break;
+          }
+        }
       }
       if (this.timeLeft <= 0 && bom.phase === 'live') {
         this._endBomRound(bom.defendTeam, 'time', now);
@@ -1776,6 +1971,13 @@ export class GameEngine {
         if (Math.hypot(e.pos.x - z.x, e.pos.z - z.z) <= z.r) { if (e.team === 'garuda') g++; else n++; }
       }
       z.presentG = g; z.presentN = n;
+      const holding = z.owner === 'garuda' ? g > 0 : z.owner === 'naga' ? n > 0 : true;
+      if (z.owner && !holding) {
+        const lost = z.owner;
+        z.owner = null; z.progress = 0; z.progressTeam = null;
+        this.ui?.notice?.(`ZONA ${z.label} DILEPAS ${TEAM[lost].label}`, 'warn');
+        this.audio?.radio?.();
+      }
       const sole = g > 0 && n === 0 ? 'garuda' : n > 0 && g === 0 ? 'naga' : null;
       if (sole && sole !== z.owner) {
         if (z.progressTeam !== sole) { z.progressTeam = sole; z.progress = 0; }
@@ -1786,11 +1988,14 @@ export class GameEngine {
           this.ui?.notice?.(`ZONA ${z.label} DIKUASAI ${TEAM[sole].label}`, sole === 'garuda' ? 'good' : 'warn');
           this.audio?.radio?.();
         }
-      } else if (!sole) {
-        if (g === 0 && n === 0 && z.progress > 0) {
-          z.progress = Math.max(0, z.progress - dt * 0.14);
+      } else if (g > 0 && n > 0) {
+        if (z.progress > 0) {
+          z.progress = Math.max(0, z.progress - dt * 0.5);
           if (z.progress <= 0) z.progressTeam = null;
         }
+      } else if (g === 0 && n === 0 && z.progress > 0) {
+        z.progress = Math.max(0, z.progress - dt * 0.14);
+        if (z.progress <= 0) z.progressTeam = null;
       } else if (sole === z.owner) {
         z.progress = 0; z.progressTeam = null;
       }
@@ -2033,8 +2238,17 @@ export class GameEngine {
         tx = site.x + Math.cos(a) * rr; tz = site.z + Math.sin(a) * rr; holdMs = 9000;
       }
     } else if (bot.team === bom.attackTeam) {
-      site = bom.sites[(ai.siteIdx ?? 0) % bom.sites.length];
-      tx = site.x + jit(2.2); tz = site.z + jit(2.2); holdMs = 10000;
+      if (!bom.carrier && bom.dropPos) {
+        tx = bom.dropPos.x + jit(0.8); tz = bom.dropPos.z + jit(0.8); holdMs = 1400;
+      } else if (bom.carrier === bot) {
+        site = bom.sites[(ai.siteIdx ?? 0) % bom.sites.length];
+        tx = site.x + jit(1.0); tz = site.z + jit(1.0); holdMs = 16000;
+      } else if (bom.carrier) {
+        tx = bom.carrier.pos.x + jit(3.0); tz = bom.carrier.pos.z + jit(3.0); holdMs = 3200;
+      } else {
+        site = bom.sites[(ai.siteIdx ?? 0) % bom.sites.length];
+        tx = site.x + jit(2.2); tz = site.z + jit(2.2); holdMs = 10000;
+      }
     } else {
       site = bom.sites[(ai.siteIdx ?? 0) % bom.sites.length];
       const a = Math.random() * TAU, rr = site.r + 1.4 + Math.random() * 1.8;
@@ -2413,6 +2627,12 @@ export class GameEngine {
     victim.alive = false; victim.hp = 0;
     victim.stats.deaths++;
     victim.stats.streak = 0;
+    if (this.modeId === 'bom' && this.bom && this.bom.phase === 'live' && this.bom.carrier === victim) {
+      this.bom.carrier = null;
+      this.bom.dropPos = { x: victim.pos.x, z: victim.pos.z };
+      this._refreshObjectiveVisuals();
+      this.ui?.notice?.('BOM JATUH — AMBIL KEMBALI', 'warn');
+    }
     victim.respawnAt = this.rules.respawn ? now + RESPAWN_TIME * 1000 : 0;
     if (victim.isPlayer) {
       victim.deadAt = now; victim.deathT = 0; victim.reloading = false; victim.reloadStage = 0; victim.adsHeld = false; victim.adsBlend = 0; victim.sprint = false;
@@ -2548,10 +2768,17 @@ export class GameEngine {
       if (this.modeId === 'bom' && bom) {
         if (bom.phase === 'live' && p.team === bom.attackTeam) {
           const near = bom.sites.find((s) => Math.hypot(p.pos.x - s.x, p.pos.z - s.z) <= s.r + 1.2);
-          if (near) {
+          const dropNear = bom.dropPos && Math.hypot(p.pos.x - bom.dropPos.x, p.pos.z - bom.dropPos.z) <= 2.4;
+          if (bom.carrier === p && near) {
             promptKind = 'plant'; promptSite = near.label;
             prompt = bom.plantSite === near && bom.plantProgress > 0 ? 'MENANAM BOM…' : `TAHAN — PASANG BOM DI SITUS ${near.label}`;
             promptProgress = bom.plantSite === near ? bom.plantProgress : 0;
+          } else if (dropNear) {
+            promptKind = 'plant'; promptSite = near?.label || 'BOM';
+            prompt = 'DEKATI BOM UNTUK MENGAMBIL';
+          } else if (near) {
+            promptKind = 'plant'; promptSite = near.label;
+            prompt = bom.carrier ? 'BOM DIBAWA REKAN — LINDUNGI DIA' : 'BOM JATUH — CARI DAN AMBIL';
           }
         } else if (bom.phase === 'planted' && bom.site && p.team === bom.defendTeam) {
           if (Math.hypot(p.pos.x - bom.site.x, p.pos.z - bom.site.z) <= bom.site.r + 1.2) {
@@ -2586,6 +2813,8 @@ export class GameEngine {
       zones: w ? w.zones.map((z) => ({ label: z.label, owner: z.owner, progress: z.progress, g: z.presentG, n: z.presentN })) : [],
       ownedG: w ? w.zones.filter((z) => z.owner === 'garuda').length : 0,
       ownedN: w ? w.zones.filter((z) => z.owner === 'naga').length : 0,
+      spectate: (!p.alive && this.rules.respawn === false && this._spectateEntity && this._spectateEntity.alive)
+        ? { name: this._spectateEntity.name, team: this._spectateEntity.team } : null,
       prompt, promptKind, promptSite, promptProgress,
       weapon: W, mag: ws.mag, reserve: ws.reserve, reloading: p.reloading, reloadProgress: p.reloading ? clamp((now - p.reloadStart) / Math.max(1, p.reloadEnd - p.reloadStart), 0, 1) : 0,
       canReload: ws.mag < W.mag && ws.reserve > 0, slot: p.slot, primaryId: p.primaryId, hasSidearm: true,
@@ -2807,8 +3036,17 @@ export class GameEngine {
     const r = this.renderer;
     r.info.reset();
     this.sky && this.sky.mesh.position.copy(this.camera.position);
-    r.clear(true, true, true);
-    r.render(this.scene, this.camera);
+    const nowT = performance.now() * 0.001;
+    const waterN = getKit().textures.waterNormal;
+    if (waterN) waterN.offset.set((nowT * 0.012) % 1, (nowT * 0.008) % 1);
+    const usePost = this.composer && this.settings.quality !== 'rendah';
+    if (usePost) {
+      if (this._postBokeh) this._postBokeh.enabled = this.settings.quality === 'tinggi' && this.mode === 'playing' && !this.paused;
+      this.composer.render();
+    } else {
+      r.clear(true, true, true);
+      r.render(this.scene, this.camera);
+    }
     if (this.mode === 'playing' && !this.paused && this.player?.alive) {
       const W = WEAPONS[this.player.weaponId];
       const scoped = W.scope && this.player.adsBlend > 0.42;

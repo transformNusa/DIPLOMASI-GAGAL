@@ -131,19 +131,19 @@ export const MODES = {
   bom: {
     id: 'bom', code: '02', name: 'SABOTASE BOM', short: 'BOM', tag: 'SATU NYAWA',
     briefTitle: 'SABOTASE BOM',
-    desc: 'Satu nyawa per ronde — yang gugur tidak kembali sampai ronde berikutnya. Penyerang memasang bom di situs A/B; tim bertahan menjinakkannya. Ronde juga berakhir bila salah satu tim habis. Sisi berganti tiap ronde; pertama meraih 3 ronde menang.',
+    desc: 'Satu nyawa per ronde — yang gugur tidak kembali sampai ronde berikutnya dan hanya bisa menonton sisa pasukan. Satu penyerang membawa bom; jika gugur, bom jatuh dan bisa diambil rekannya. Pasang di situs A/B, tim bertahan menjinakkannya. Sisi berganti tiap ronde; pertama meraih 3 ronde menang.',
     format: '4 VS 4 — SATU NYAWA / RONDE', duration: 'RONDE 100 DETIK + BOM 35 DETIK', respawn: false, respawnLabel: 'TIDAK ADA (PER RONDE)',
     type: 'bom', limit: 3, time: 100, scoreLabel: 'RONDE', scoreWord: 'ronde',
-    objective: 'PASANG BOM DI SITUS A/B',
+    objective: 'BAWA BOM, PASANG DI SITUS A/B',
     roundsToWin: 3, roundTime: 100, bombTime: 35, plantTime: 3.0, defuseTime: 5.0, bombRadius: 3.2,
   },
   wilayah: {
     id: 'wilayah', code: '03', name: 'REBUTAN WILAYAH', short: 'WILAYAH', tag: 'KUASAI ZONA',
     briefTitle: 'REBUTAN WILAYAH',
-    desc: 'Tiga zona rebutan (A/B/C). Kuasai zona untuk menguras wilayah musuh. Wilayah musuh habis, atau waktu 5 menit habis dengan wilayah tersisa lebih banyak, menentukan pemenang.',
+    desc: 'Tiga titik bendera (A/B/C). Zona hanya dikuasai selama ada anggota tim yang bertahan di dalamnya; jika tim meninggalkan lokasi, bendera langsung lepas. Kuasai zona untuk menguras wilayah musuh sampai waktu habis.',
     format: '4 VS 4 — 3 ZONA REBUTAN', duration: '5 MENIT / WILAYAH 200', respawn: true, respawnLabel: '4,5 DETIK',
     type: 'wilayah', limit: 200, time: 300, scoreLabel: 'WILAYAH', scoreWord: 'wilayah',
-    objective: 'KUASAI ZONA UNTUK MENGURAS WILAYAH MUSUH',
+    objective: 'TAHAN BENDERA — JANGAN TINGGALKAN ZONA',
     zones: 3, zoneRadius: 3.6, captureTime: 4.0, drainPerZone: 1.15,
   },
 };

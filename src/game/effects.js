@@ -142,6 +142,7 @@ export class Effects {
       x: pos.x, y: pos.y, z: pos.z,
       rate: opts.rate ?? 1.6, life: opts.life ?? 5.5, size: opts.size ?? 1.9, grow: opts.grow ?? 2.3,
       color: opts.color ?? 0x4a4540, windX: opts.windX ?? 0.65, windZ: opts.windZ ?? 0.35, acc: Math.random(),
+      alpha: opts.alpha ?? 0.32,
     });
   }
 
@@ -272,7 +273,7 @@ export class Effects {
         const p = new THREE.Vector3(em.x + (Math.random() - 0.5) * 0.35, em.y + Math.random() * 0.3, em.z + (Math.random() - 0.5) * 0.35);
         const v = new THREE.Vector3(em.windX * (0.6 + Math.random() * 0.7), 0.75 + Math.random() * 0.55, em.windZ * (0.6 + Math.random() * 0.7));
         const c = new THREE.Color(em.color).multiplyScalar(0.78 + Math.random() * 0.36);
-        this.norm.spawn({ pos: p, vel: v, color: c, size: em.size * (0.75 + Math.random() * 0.5), life: em.life * (0.8 + Math.random() * 0.4), maxLife: em.life, gravity: -0.12, drag: 0.16, alpha: 0.32, fade: 1.25, grow: em.grow });
+        this.norm.spawn({ pos: p, vel: v, color: c, size: em.size * (0.75 + Math.random() * 0.5), life: em.life * (0.8 + Math.random() * 0.4), maxLife: em.life, gravity: -0.12, drag: 0.16, alpha: em.alpha, fade: 1.25, grow: em.grow });
       }
     }
     this.add.update(dt);

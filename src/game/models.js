@@ -162,13 +162,15 @@ export function createSoldier(team) {
   const makeMat = (key, def) => {
     const m = new THREE.MeshStandardMaterial({ color: def.color ?? 0xffffff, roughness: def.roughness ?? 0.85, metalness: def.metalness ?? 0 });
     if (def.map) m.map = def.map;
+    if (def.roughMap) m.roughnessMap = def.roughMap;
+    if (def.bump) { m.bumpMap = def.bumpMap || kit.textures.rough; m.bumpScale = def.bump; }
     if (def.vertexColors) m.vertexColors = true;
     if (def.emissive) { m.emissive = new THREE.Color(def.emissive).multiplyScalar(def.emissiveIntensity ?? 1); }
     m.envMapIntensity = def.envMapIntensity ?? 0.9;
     m.name = key; materials[key] = m;
   };
-  makeMat('cloth', { color: pal.clothTint, map: kit.textures.camo, roughness: 0.93, metalness: 0.0, envMapIntensity: 0.55 });
-  makeMat('gear', { color: 0xffffff, vertexColors: true, roughness: 0.74, metalness: 0.14, envMapIntensity: 0.85 });
+  makeMat('cloth', { color: pal.clothTint, map: kit.textures.camo, roughness: 0.93, metalness: 0.0, envMapIntensity: 0.55, roughMap: kit.textures.rough, bump: 0.02, bumpMap: kit.textures.camo });
+  makeMat('gear', { color: 0xffffff, vertexColors: true, roughness: 0.74, metalness: 0.14, envMapIntensity: 0.85, roughMap: kit.textures.rough, bump: 0.012 });
   makeMat('lens', { color: pal.lens, roughness: 0.1, metalness: 0.55, emissive: pal.lensEmissive, emissiveIntensity: 0.55, envMapIntensity: 1.25 });
 
   const buckets = new Map();
@@ -463,11 +465,11 @@ function viewMaterials() {
   if (VIEW_MATS) return VIEW_MATS;
   const kit = getKit();
   const defs = {};
-  defs.metal = new THREE.MeshPhysicalMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.27, metalness: 0.9, envMapIntensity: 1.7, clearcoat: 0.4, clearcoatRoughness: 0.2 });
-  defs.matte = new THREE.MeshPhysicalMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.62, metalness: 0.14, envMapIntensity: 0.85, clearcoat: 0.16, clearcoatRoughness: 0.45 });
-  const wood = new THREE.MeshPhysicalMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.48, metalness: 0.03, envMapIntensity: 0.55, map: kit.textures.wood, clearcoat: 0.32, clearcoatRoughness: 0.35 });
+  defs.metal = new THREE.MeshPhysicalMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.27, metalness: 0.9, envMapIntensity: 1.7, clearcoat: 0.4, clearcoatRoughness: 0.2, roughnessMap: kit.textures.rough, bumpMap: kit.textures.rough, bumpScale: 0.004 });
+  defs.matte = new THREE.MeshPhysicalMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.62, metalness: 0.14, envMapIntensity: 0.85, clearcoat: 0.16, clearcoatRoughness: 0.45, roughnessMap: kit.textures.rough, bumpMap: kit.textures.rough, bumpScale: 0.008 });
+  const wood = new THREE.MeshPhysicalMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.48, metalness: 0.03, envMapIntensity: 0.55, map: kit.textures.wood, clearcoat: 0.32, clearcoatRoughness: 0.35, roughnessMap: kit.textures.rough, bumpMap: kit.textures.wood, bumpScale: 0.012 });
   defs.wood = wood;
-  defs.sleeve = new THREE.MeshStandardMaterial({ color: 0xb2b89d, roughness: 0.9, metalness: 0.02, map: kit.textures.camo, envMapIntensity: 0.45 });
+  defs.sleeve = new THREE.MeshStandardMaterial({ color: 0xb2b89d, roughness: 0.9, metalness: 0.02, map: kit.textures.camo, envMapIntensity: 0.45, roughnessMap: kit.textures.rough, bumpMap: kit.textures.camo, bumpScale: 0.02 });
   // Kaca optik transparan; bingkai red-dot dibuat berongga di addRedDot().
   defs.lens = new THREE.MeshStandardMaterial({
     color: 0xb8e0dd, roughness: 0.02, metalness: 0.08, emissive: 0x123a33,

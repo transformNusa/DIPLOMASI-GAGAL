@@ -81,8 +81,8 @@ export const MATERIAL_DEFS = {
   hay: { tex: 'tarp', tile: 1.3, rough: 0.96, bump: 0.03, color: 0xd2b56f },
   bark: { tex: 'bark', tile: 1.1, rough: 0.96, bump: 0.03 },
   // --- polos ---
-  water: { plain: true, color: 0x2f403b, rough: 0.08, metal: 0.5, cast: false },
-  waterMuddy: { plain: true, color: 0x3c4638, rough: 0.12, metal: 0.38, cast: false },
+  water: { plain: true, water: true, color: 0x2f403b, rough: 0.08, metal: 0.5, cast: false },
+  waterMuddy: { plain: true, water: true, color: 0x3c4638, rough: 0.12, metal: 0.38, cast: false },
   glass: { plain: true, color: 0x16242b, rough: 0.06, metal: 0.72 },
   glassLight: { plain: true, color: 0x51636a, rough: 0.08, metal: 0.65 },
   lineWhite: { plain: true, color: 0xd9d6ca, rough: 0.86, cast: false },
@@ -144,6 +144,13 @@ export function getKit() {
     let m;
     if (def.basic) {
       m = new THREE.MeshBasicMaterial({ color: def.color ?? 0xffffff });
+    } else if (def.water) {
+      m = new THREE.MeshPhysicalMaterial({
+        color: def.color ?? 0x2f403b, roughness: 0.16, metalness: 0.06,
+        normalMap: textures.waterNormal, normalScale: new THREE.Vector2(0.7, 0.7),
+        transmission: 0.24, thickness: 0.5, ior: 1.33,
+        clearcoat: 0.8, clearcoatRoughness: 0.08, envMapIntensity: 1.15,
+      });
     } else {
       m = new THREE.MeshStandardMaterial({
         color: def.color ?? 0xffffff,
@@ -157,6 +164,7 @@ export function getKit() {
         const t = textures[def.tex];
         m.map = t;
         if (def.bump) { m.bumpMap = t; m.bumpScale = def.bump; }
+        if (def.alpha === undefined && textures.rough) m.roughnessMap = textures.rough;
         if (def.alpha !== undefined && def.alpha !== false) {
           m.alphaTest = def.alpha;
           m.transparent = false;
@@ -165,7 +173,7 @@ export function getKit() {
       }
     }
     m.name = name;
-    m.userData = { tile: def.tile ?? 1, cast: def.cast !== false, receive: def.receive !== false, def, shared: true };
+    m.userData = { tile: def.tile ?? 1, cast: def.cast !== false, receive: def.receive !== false, def, shared: true, water: !!def.water };
     materials[name] = m;
   }
   KIT = { textures, materials };
@@ -223,6 +231,7 @@ export class MapBuilder {
     this.materials = kit.materials;
     this.textures = kit.textures;
     this.buckets = new Map();       // materialName -> BufferGeometry[]
+    this.instances = new Map();     // materialName -> Matrix4[] (foliage scatter)
     this.extras = new THREE.Group();
     this.extras.name = 'extras';
     this.colliders = [];
@@ -336,9 +345,13 @@ export class MapBuilder {
   /** Kartu ber-UV 0..1 (untuk foliage alpha). (x,y,z) = pusat kartu. */
   card(w, h, mat, x, y, z, opts = {}) {
     this._assertNums(w, h, x, y, z);
-    const g = new THREE.PlaneGeometry(w, h);
-    g.clearGroups();
-    this._push(g, mat, x, y, z, opts);
+    this._mat(mat);
+    const rotY = opts.rotY || 0, rx = opts.rx || 0, rz = opts.rz || 0;
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, rotY, rz, 'YXZ'));
+    const m4 = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(w, h, 1));
+    let arr = this.instances.get(mat);
+    if (!arr) { arr = []; this.instances.set(mat, arr); }
+    arr.push(m4);
   }
 
   /** Collider tak terlihat. y = alas. */
@@ -499,6 +512,24 @@ export class MapBuilder {
       for (const g of list) g.dispose();
     }
     root.add(this.extras);
+    // sebaran dedaunan/rumput sebagai InstancedMesh (hemat draw call & memori)
+    for (const [matName, matrices] of this.instances) {
+      if (!matrices.length) continue;
+      const material = kit.materials[matName];
+      const geo = new THREE.PlaneGeometry(1, 1);
+      geo.clearGroups();
+      const inst = new THREE.InstancedMesh(geo, material, matrices.length);
+      for (let i = 0; i < matrices.length; i++) inst.setMatrixAt(i, matrices[i]);
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere?.();
+      inst.name = `i:${matName}`;
+      inst.castShadow = material.userData.cast;
+      inst.receiveShadow = material.userData.receive;
+      inst.matrixAutoUpdate = false; inst.updateMatrix();
+      root.add(inst);
+      mergedGeos.push(geo);
+    }
+    this.instances.clear();
     this.buckets.clear();
 
     // fallback spawn & hotspot agar map tidak pernah gagal total
