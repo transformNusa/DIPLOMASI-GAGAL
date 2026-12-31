@@ -170,7 +170,9 @@ export class GameEngine {
     this._menuRenderAcc = 0;
     this._sunDir = new THREE.Vector3(0.45, 0.5, 0.74).normalize();
     this._envRT = null;
+    this.practical = null;
     this.composer = null;
+    this._postFallback = false;
     this._postBloom = null;
     this._postBokeh = null;
     this._postGrade = null;
@@ -344,7 +346,7 @@ export class GameEngine {
 
   _applyRenderSize() {
     const r = this.renderer; if (!r) return;
-    const pr = Math.max(0.5, this._qualityDpr() * this._resolutionScale);
+    const pr = Math.max(0.35, this._qualityDpr() * this._resolutionScale);
     r.setPixelRatio(pr);
     r.setSize(this._renderW, this._renderH, false);
     if (this.composer) {
@@ -373,10 +375,10 @@ export class GameEngine {
   }
 
   _applyPostQuality() {
-    const on = this.settings.quality !== 'rendah';
+    const on = this.settings.quality === 'tinggi';
     if (this._postBloom) this._postBloom.enabled = on;
     if (this._postGrade) this._postGrade.enabled = on;
-    if (this._postBokeh) this._postBokeh.enabled = this.settings.quality === 'tinggi';
+    if (this._postBokeh) this._postBokeh.enabled = false;
   }
 
   _applyQuality(force = false) {
@@ -415,15 +417,15 @@ export class GameEngine {
     r.shadowMap.autoUpdate = false;
     if (shadow) r.shadowMap.needsUpdate = true;
     this._applyEnvironment();
-    this._applyPostQuality();
-    const kit = getKit();
-    for (const name of ['water', 'waterMuddy']) {
-      const wm = kit.materials[name];
-      if (!wm || !wm.userData.water) continue;
-      const tr = this.settings.quality === 'rendah' ? 0 : this.settings.quality === 'tinggi' ? 0.36 : 0.22;
-      if (wm.transmission !== tr) { wm.transmission = tr; wm.needsUpdate = true; }
+    if (this.settings.quality === 'tinggi') {
+      if (!this.composer) this._initPost();
+    } else if (this.composer) {
+      try { this.composer.dispose?.(); } catch { /* sudah dibersihkan */ }
+      this.composer = null; this._postBloom = null; this._postBokeh = null; this._postGrade = null;
     }
-    if (force) { this._resolutionScale = 1; this._perfTimer = 0; this._perfThreshold = 1.0; this._perfGood = 0; this._shadowDirty = true; }
+    this._applyPostQuality();
+    if (this.practical) this.practical.visible = this.settings.quality !== 'rendah';
+    if (force) { this._resolutionScale = 1; this._perfTimer = 0; this._perfThreshold = 1.0; this._perfGood = 0; this._shadowDirty = true; this._postFallback = false; }
     this._applyRenderSize();
     if (this.audio) this.audio.setVolume(this.settings.volume);
   }
@@ -514,6 +516,7 @@ export class GameEngine {
     if (this._envRT) { this._envRT.dispose(); this._envRT = null; }
     this.viewScene.environment = null;
     this.fill = null;
+    this.practical = null;
     if (this.effects) { this.effects.dispose(); this.effects = null; }
     if (this.scene) {
       this.scene.traverse((o) => { if (o.isLight && o.shadow?.map) o.shadow.map.dispose(); });
@@ -583,6 +586,9 @@ export class GameEngine {
     this.scene.add(fill.target); this.scene.add(fill);
     this.fill = fill;
     this._setSunFocus(center);
+    this.practical = new THREE.PointLight(0xffcfa0, 1.8, 11, 2);
+    this.practical.position.copy(center).add(new THREE.Vector3(0, 2.2, 0));
+    this.scene.add(this.practical);
     this._setupEnvironment(env);
 
     this.effects = new Effects(this.scene);
@@ -601,7 +607,6 @@ export class GameEngine {
     this.menuT = 0;
     this._shadowTimer = 0; this._shadowDirty = true;
     this.audio?.setAmbient(id);
-    this._initPost();
     this._applyQuality(true);
     // Panaskan kompilasi shader (dunia + viewmodel) selagi layar memuat masih menutup,
     // supaya awal operasi tidak tersendat pada frame-frame pertama.
@@ -1619,8 +1624,6 @@ export class GameEngine {
     antenna.position.set(-0.17, 0.48, -0.11); g.add(antenna);
     const light = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff3a2c, toneMapped: false }));
     light.position.set(0.12, 0.31, 0.1); g.add(light);
-    const glow = new THREE.PointLight(0xff4a32, 2.2, 5, 2);
-    glow.position.set(0.1, 0.36, 0.1); g.add(glow);
     g.userData.light = light;
     g.visible = false;
     return g;
@@ -1644,10 +1647,6 @@ export class GameEngine {
     const tag = this._makeObjectiveLabel(p.label);
     tag.position.set(0, kind === 'bomb' ? 2.55 : 4.55, 0);
     g.add(ring, beam, tag);
-    // lampu praktis di titik objektif
-    const light = new THREE.PointLight(kind === 'bomb' ? 0xffb46a : 0xffcd8a, kind === 'bomb' ? 4.5 : 3.2, 9, 2);
-    light.position.set(0, kind === 'bomb' ? 2.2 : 3.1, 0);
-    g.add(light);
     let flag = null, flagMat = null;
     if (kind === 'zones') {
       const poleMat = new THREE.MeshStandardMaterial({ color: 0x7a7f82, roughness: 0.42, metalness: 0.72, envMapIntensity: 0.8 });
@@ -1661,7 +1660,7 @@ export class GameEngine {
     this._objGroup.add(g);
     return {
       x: p.x, z: p.z, label: p.label, r, group: g, ring, beam, tag,
-      owner: null, progress: 0, progressTeam: null, presentG: 0, presentN: 0, light, flag, flagMat,
+      owner: null, progress: 0, progressTeam: null, presentG: 0, presentN: 0, flag, flagMat,
     };
   }
 
@@ -1711,10 +1710,6 @@ export class GameEngine {
         s.ring.material.opacity = active || live ? 0.92 : 0.52;
         s.beam.material.opacity = live ? 0.34 : (active ? 0.3 : 0.14);
         if (s.device) s.device.visible = !!(bom.planted && bom.site === s);
-        if (s.light) {
-          s.light.color.setHex(live ? 0xff5a3c : active ? 0xffb46a : 0xffd49a);
-          s.light.intensity = live ? 8 : active ? 5 : 2.4;
-        }
       }
       if (bom.dropVisual) {
         bom.dropVisual.visible = !!(bom.phase === 'live' && !bom.planted && bom.dropPos);
@@ -1738,7 +1733,6 @@ export class GameEngine {
         if (z.flag) {
           z.flag.rotation.y = Math.sin(performance.now() * 0.002 + z.x * 0.7) * 0.12;
         }
-        if (z.light) { z.light.color.setHex(c); z.light.intensity = z.owner ? 8 : 2.6; }
       }
     }
   }
@@ -2974,14 +2968,18 @@ export class GameEngine {
       this._perfTimer += Math.min(rawDt, 0.25);
       if (this._perfTimer >= this._perfThreshold) {
         this._perfTimer = 0;
-        if (this.fps < 52 && this._resolutionScale > 0.42) {
-          const drop = this.fps < 45 ? 0.18 : 0.1;
-          this._resolutionScale = Math.max(0.42, this._resolutionScale - drop); this._perfGood = 0; this._perfThreshold = 0.7; this._applyRenderSize();
+        if (this.fps < 52 && this._resolutionScale > 0.35) {
+          const drop = this.fps < 45 ? 0.22 : 0.12;
+          this._resolutionScale = Math.max(0.35, this._resolutionScale - drop); this._perfGood = 0; this._perfThreshold = 0.7; this._applyRenderSize();
         } else if (this.fps > 58) {
           this._perfGood++;
           if (this._perfGood >= 4 && this._resolutionScale < 1) { this._resolutionScale = Math.min(1, this._resolutionScale + 0.03); this._applyRenderSize(); this._perfGood = 0; this._perfThreshold = 2.2; }
           else if (this._perfThreshold < 0.85) this._perfThreshold = 1.0;
         } else { this._perfGood = 0; if (this._perfThreshold < 1.0) this._perfThreshold = 1.2; }
+        if (this.settings.quality === 'tinggi') {
+          if (this.fps < 50) this._postFallback = true;
+          else if (this._postFallback && this.fps > 57 && this._perfGood >= 3) this._postFallback = false;
+        }
       }
     }
 
@@ -3039,9 +3037,19 @@ export class GameEngine {
     const nowT = performance.now() * 0.001;
     const waterN = getKit().textures.waterNormal;
     if (waterN) waterN.offset.set((nowT * 0.012) % 1, (nowT * 0.008) % 1);
-    const usePost = this.composer && this.settings.quality !== 'rendah';
+    if (this.practical) {
+      const pl = this.player;
+      if (pl && pl.alive) {
+        const fx = -Math.sin(pl.yaw), fz = -Math.cos(pl.yaw);
+        this.practical.position.set(this.camera.position.x + fx * 1.3, this.camera.position.y + 0.1, this.camera.position.z + fz * 1.3);
+      } else if (this.mapCenter) {
+        this.practical.position.set(this.mapCenter.x, 2.2, this.mapCenter.z);
+      }
+    }
+    const usePost = this.composer && this.settings.quality === 'tinggi' && !this._postFallback;
     if (usePost) {
-      if (this._postBokeh) this._postBokeh.enabled = this.settings.quality === 'tinggi' && this.mode === 'playing' && !this.paused;
+      const pl = this.player, wq = pl ? WEAPONS[pl.weaponId] : null;
+      if (this._postBokeh) this._postBokeh.enabled = this.settings.quality === 'tinggi' && this.mode === 'playing' && !this.paused && !!pl && pl.alive && pl.adsBlend > 0.55 && !!wq?.scope;
       this.composer.render();
     } else {
       r.clear(true, true, true);

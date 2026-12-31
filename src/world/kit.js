@@ -108,8 +108,8 @@ export const MATERIAL_DEFS = {
   leafPalm: { tex: 'leafPalm', alpha: 0.38, tile: 0, rough: 0.86, side: 'double' },
   leafBanana: { tex: 'leafBanana', alpha: 0.38, tile: 0, rough: 0.84, side: 'double' },
   leafTree: { tex: 'leafTree', alpha: 0.4, tile: 0, rough: 0.88, side: 'double' },
-  grassTuft: { tex: 'grassTuft', alpha: 0.4, tile: 0, rough: 0.92, side: 'double' },
-  riceTuft: { tex: 'riceTuft', alpha: 0.38, tile: 0, rough: 0.9, side: 'double' },
+  grassTuft: { tex: 'grassTuft', alpha: 0.4, tile: 0, rough: 0.92, side: 'double', cast: false },
+  riceTuft: { tex: 'riceTuft', alpha: 0.38, tile: 0, rough: 0.9, side: 'double', cast: false },
 };
 
 export const DEFAULT_ENV = {
@@ -148,8 +148,8 @@ export function getKit() {
       m = new THREE.MeshPhysicalMaterial({
         color: def.color ?? 0x2f403b, roughness: 0.16, metalness: 0.06,
         normalMap: textures.waterNormal, normalScale: new THREE.Vector2(0.7, 0.7),
-        transmission: 0.24, thickness: 0.5, ior: 1.33,
-        clearcoat: 0.8, clearcoatRoughness: 0.08, envMapIntensity: 1.15,
+        transparent: true, opacity: 0.84, depthWrite: true,
+        clearcoat: 0.85, clearcoatRoughness: 0.08, envMapIntensity: 1.2,
       });
     } else {
       m = new THREE.MeshStandardMaterial({
