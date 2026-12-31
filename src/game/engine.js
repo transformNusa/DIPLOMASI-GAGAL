@@ -1054,7 +1054,7 @@ export class GameEngine {
     const groundH = this._supportHeight(p.pos.x, p.pos.z, p.radius, p.y);
     if (!p.onGround) {
       p.y += p.velY * dt; p.velY -= 14.2 * dt;
-      if (p.velY <= 0 && p.y <= groundH) { const impact = -p.velY; p.y = groundH; p.velY = 0; p.onGround = true; p.airJumpUsed = false; p.landKick = clamp(impact / 8, 0.25, 1); this.audio?.footstep({ distance: 0, pan: 0 }); }
+      if (p.velY <= 0 && p.y <= groundH) { const impact = -p.velY; p.y = groundH; p.velY = 0; p.onGround = true; p.airJumpUsed = false; p.landKick = clamp(impact / 8, 0.25, 1); this.audio?.footstep({ distance: 0, pan: 0, landing: true }); }
     } else if (p.y > groundH + 0.06) {
       p.onGround = false; p.velY = 0;
     } else {
@@ -1278,10 +1278,14 @@ export class GameEngine {
       if (this._blockedCircle(lx, lz, 0.14)) leanOff *= 0.25;
     }
     p.leanOffset = damp(p.leanOffset || 0, leanOff, 14, dt);
-    const bobAmp = p.bobAmp * (1 - 0.72 * p.adsBlend);
-    const bobY = p.onGround ? -Math.cos(p.bobPhase * 2) * 0.012 * bobAmp : 0;
-    const bobX = p.onGround ? Math.cos(p.bobPhase) * 0.01 * bobAmp : 0;
-    const eye = p.eyeCurrent + bobY;
+    const moveSpeed = Math.hypot(p.vel.x, p.vel.z);
+    const bobAmp = p.bobAmp * (1 - 0.82 * p.adsBlend) * Math.min(1.2, Math.max(0.45, moveSpeed / 4.05));
+    const bobY = p.onGround ? -Math.cos(p.bobPhase * 2) * 0.026 * bobAmp : 0;
+    const bobX = p.onGround ? Math.cos(p.bobPhase) * 0.014 * bobAmp : 0;
+    const bobPitch = p.onGround ? Math.sin(p.bobPhase * 2) * 0.0045 * bobAmp : 0;
+    const bobRoll = p.onGround ? Math.sin(p.bobPhase) * 0.012 * bobAmp : 0;
+    const landDip = (p.landKick || 0) * 0.085 + (p.jumpKick || 0) * 0.012;
+    const eye = p.eyeCurrent + bobY - landDip;
     cam.position.set(p.pos.x + rightX * (p.leanOffset + bobX), eye, p.pos.z + rightZ * (p.leanOffset + bobX));
 
     let sx = 0, sy = 0, roll = 0;
@@ -1293,7 +1297,7 @@ export class GameEngine {
       sy = Math.cos(now * 0.093 + 1.2) * 0.011 * amp;
       roll = Math.sin(now * 0.057) * 0.02 * amp;
     }
-    cam.rotation.set(p.pitch + sy + this.shakePitch, p.yaw + sx, -p.lean * 0.085 + roll + (-p.vel.x * rightX - p.vel.z * rightZ) * 0.0025);
+    cam.rotation.set(p.pitch + sy + this.shakePitch + bobPitch, p.yaw + sx, -p.lean * 0.085 + roll + bobRoll + (p.landKick || 0) * 0.018 + (-p.vel.x * rightX - p.vel.z * rightZ) * 0.0025);
     this.shakePitch = 0;
     cam.updateMatrixWorld();
   }
@@ -1347,8 +1351,8 @@ export class GameEngine {
     const swX = clamp(this.sway.x * 0.9, -0.045, 0.045), swY = clamp(this.sway.y * 0.9, -0.04, 0.04);
     const swayScale = 1 - e * 0.72;
     const bobAmp = p.bobAmp * (1 - 0.82 * e);
-    const bobX = Math.sin(p.bobPhase) * 0.011 * bobAmp;
-    const bobY = Math.abs(Math.cos(p.bobPhase)) * 0.009 * bobAmp;
+    const bobX = Math.sin(p.bobPhase) * 0.016 * bobAmp;
+    const bobY = Math.abs(Math.cos(p.bobPhase)) * 0.013 * bobAmp;
     const speedFactor = Math.min(1, Math.hypot(p.vel.x, p.vel.z) / 4);
     let offX = 0, offY = 0, offZ = 0, rotX = 0, rotY = 0, rotZ = 0;
     // sprint

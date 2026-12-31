@@ -32,27 +32,39 @@ export class SoundEngine {
       this.master = ctx.createGain();
       this.master.gain.value = this.muted ? 0 : this.volume;
       const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -10;
-      comp.knee.value = 10;
-      comp.ratio.value = 3;
-      comp.attack.value = 0.003;
-      comp.release.value = 0.22;
+      comp.threshold.value = -12;
+      comp.knee.value = 8;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.008;
+      comp.release.value = 0.18;
       const out = ctx.createGain();
-      out.gain.value = 1.25;
+      out.gain.value = 1.35;
       this.master.connect(comp);
       comp.connect(out);
       out.connect(ctx.destination);
       this.sfx = ctx.createGain();
-      this.sfx.gain.value = 1;
-      this.sfx.connect(this.master);
+      this.sfx.gain.value = 1.05;
+      // EQ: angkat bass dan potong sedikit treble supaya tidak cempreng
+      const lowShelf = ctx.createBiquadFilter();
+      lowShelf.type = 'lowshelf'; lowShelf.frequency.value = 170; lowShelf.gain.value = 5.5;
+      const highShelf = ctx.createBiquadFilter();
+      highShelf.type = 'highshelf'; highShelf.frequency.value = 4200; highShelf.gain.value = -3.5;
+      this.sfx.connect(lowShelf); lowShelf.connect(highShelf); highShelf.connect(this.master);
       // bus tembakan dengan saturasi ringan supaya dentumnya padat dan menggelegar
       this.shotBus = ctx.createGain();
-      this.shotBus.gain.value = 1.15;
+      this.shotBus.gain.value = 1.25;
       const shaper = ctx.createWaveShaper();
       const curve = new Float32Array(1024);
-      for (let i = 0; i < curve.length; i++) { const x = (i / (curve.length - 1)) * 2 - 1; curve[i] = Math.tanh(x * 2.4); }
+      for (let i = 0; i < curve.length; i++) { const x = (i / (curve.length - 1)) * 2 - 1; curve[i] = Math.tanh(x * 3.2); }
       shaper.curve = curve; shaper.oversample = '2x';
       this.shotBus.connect(shaper); shaper.connect(this.sfx);
+      // gema pendek low-pass agar tembakan punya ekor "duar" yang menggelegar
+      const echoDelay = ctx.createDelay(0.5); echoDelay.delayTime.value = 0.085;
+      const echoLp = ctx.createBiquadFilter(); echoLp.type = 'lowpass'; echoLp.frequency.value = 650; echoLp.Q.value = 0.4;
+      const echoFb = ctx.createGain(); echoFb.gain.value = 0.24;
+      const echoOut = ctx.createGain(); echoOut.gain.value = 0.32;
+      shaper.connect(echoDelay); echoDelay.connect(echoLp); echoLp.connect(echoFb); echoFb.connect(echoDelay);
+      echoLp.connect(echoOut); echoOut.connect(this.sfx);
       this.ambientGain = ctx.createGain();
       this.ambientGain.gain.value = 0;
       this.ambientGain.connect(this.master);
@@ -190,16 +202,18 @@ export class SoundEngine {
     const pitch = P.pitch * (isBot ? 0.92 : 1);
     const out = this.shotBus || this.sfx;
     // ekor gemuruh rendah (paling dominan)
-    this._noise(P.boomDur, { type: 'lowpass', freq: P.boomFreq * pitch, q: 0.75, gain: 0.95 * loud, pan, attack: 0.0015, dest: out });
+    this._noise(P.boomDur, { type: 'lowpass', freq: P.boomFreq * pitch, q: 0.75, gain: 1.15 * loud, pan, attack: 0.001, dest: out });
+    // dorongan low-mid untuk speaker kecil
+    this._noise(P.boomDur * 0.72, { type: 'lowpass', freq: 220 * pitch, q: 0.6, gain: 0.62 * loud, pan, attack: 0.0012, dest: out });
     // badan tengah agar terdengar tebal, bukan cempreng
-    this._noise(P.bodyDur, { type: 'bandpass', freq: P.bodyFreq * pitch, q: 0.7, gain: 0.78 * loud, pan, attack: 0.0008, dest: out });
+    this._noise(P.bodyDur, { type: 'bandpass', freq: P.bodyFreq * pitch, q: 0.7, gain: 0.85 * loud, pan, attack: 0.0007, dest: out });
     // pecahan ujung laras secukupnya saja
     this._noise(0.055, { type: 'highpass', freq: 2600 * pitch, q: 0.6, gain: P.crack * loud, pan, attack: 0.0004, dest: out });
     // dentum kaliber
-    this._tone(P.sub * pitch, P.subDur, { type: 'sine', gain: 0.85 * loud, slideTo: 30, pan, attack: 0.001, dest: out });
-    this._tone(P.bodyFreq * 0.5 * pitch, P.bodyDur * 1.25, { type: 'triangle', gain: 0.45 * loud, slideTo: 60, pan, when: 0.004, attack: 0.0015, dest: out });
+    this._tone(P.sub * pitch, P.subDur, { type: 'sine', gain: 1.05 * loud, slideTo: 30, pan, attack: 0.0008, dest: out });
+    this._tone(P.bodyFreq * 0.5 * pitch, P.bodyDur * 1.25, { type: 'triangle', gain: 0.62 * loud, slideTo: 55, pan, when: 0.003, attack: 0.0012, dest: out });
     // sisa gas dan pantulan sekitar
-    this._noise(P.tailDur, { type: 'lowpass', freq: P.tailFreq, q: 0.6, gain: 0.3 * loud, pan, attack: 0.03, when: 0.02, dest: out });
+    this._noise(P.tailDur, { type: 'lowpass', freq: P.tailFreq, q: 0.6, gain: 0.34 * loud, pan, attack: 0.01, when: 0.012, dest: out });
     if (!isBot && distance < 30) this._noise(P.tailDur * 1.1, { type: 'bandpass', freq: P.tailFreq * 1.4, q: 0.5, gain: 0.16 * loud, pan, when: 0.06, attack: 0.035, dest: out });
   }
 
@@ -209,32 +223,32 @@ export class SoundEngine {
   }
 
   switchWeapon() {
-    this._noise(0.1, { type: 'bandpass', freq: 1100, q: 1.2, gain: 0.09 });
-    this._tone(520, 0.05, { type: 'square', gain: 0.035, when: 0.06 });
+    this._noise(0.11, { type: 'bandpass', freq: 680, q: 1.1, gain: 0.12 });
+    this._tone(220, 0.08, { type: 'triangle', gain: 0.08, slideTo: 140, when: 0.055 });
   }
 
   reload(stage = 0) {
     if (stage === 0) {
       // lepas magasin
-      this._noise(0.06, { type: 'bandpass', freq: 850, q: 2.2, gain: 0.16 });
-      this._tone(240, 0.06, { type: 'triangle', gain: 0.08, when: 0.05 });
+      this._noise(0.07, { type: 'bandpass', freq: 620, q: 2.2, gain: 0.18 });
+      this._tone(170, 0.09, { type: 'triangle', gain: 0.13, slideTo: 85, when: 0.045 });
     } else if (stage === 1) {
       // tarik magasin keluar
-      this._noise(0.12, { type: 'bandpass', freq: 1100, q: 1.4, gain: 0.14, attack: 0.01 });
-      this._tone(420, 0.06, { type: 'triangle', gain: 0.06, slideTo: 260 });
+      this._noise(0.12, { type: 'lowpass', freq: 900, q: 0.9, gain: 0.18, attack: 0.01 });
+      this._tone(320, 0.08, { type: 'triangle', gain: 0.09, slideTo: 180 });
     } else if (stage === 2) {
       // magasin masuk ke slot
-      this._noise(0.07, { type: 'lowpass', freq: 900, q: 0.8, gain: 0.24 });
-      this._noise(0.05, { type: 'bandpass', freq: 1900, q: 2.4, gain: 0.14, when: 0.035 });
-      this._tone(170, 0.07, { type: 'triangle', gain: 0.12, slideTo: 90, when: 0.01 });
+      this._noise(0.09, { type: 'lowpass', freq: 600, q: 0.8, gain: 0.32 });
+      this._noise(0.05, { type: 'bandpass', freq: 1250, q: 2.2, gain: 0.14, when: 0.035 });
+      this._tone(145, 0.09, { type: 'triangle', gain: 0.17, slideTo: 75, when: 0.01 });
     } else if (stage === 3) {
       // tarik dan lepas bolt
-      this._noise(0.07, { type: 'bandpass', freq: 1500, q: 1.8, gain: 0.2 });
-      this._noise(0.07, { type: 'bandpass', freq: 1100, q: 2, gain: 0.22, when: 0.13 });
-      this._tone(520, 0.04, { type: 'square', gain: 0.06, when: 0.13 });
+      this._noise(0.08, { type: 'bandpass', freq: 880, q: 1.7, gain: 0.23 });
+      this._noise(0.08, { type: 'bandpass', freq: 680, q: 1.9, gain: 0.26, when: 0.13 });
+      this._tone(320, 0.05, { type: 'square', gain: 0.075, when: 0.13 });
     } else {
-      this._tone(720, 0.025, { type: 'square', gain: 0.045 });
-      this._noise(0.04, { type: 'highpass', freq: 2400, q: 1, gain: 0.07, when: 0.02 });
+      this._tone(480, 0.03, { type: 'square', gain: 0.05 });
+      this._noise(0.045, { type: 'bandpass', freq: 1400, q: 1, gain: 0.09, when: 0.02 });
     }
   }
 
@@ -274,7 +288,7 @@ export class SoundEngine {
     }
   }
 
-  footstep({ isBot = false, sprint = false, crouch = false, distance = 0, pan = 0, surface = 'dirt' } = {}) {
+  footstep({ isBot = false, sprint = false, crouch = false, distance = 0, pan = 0, surface = 'dirt', landing = false } = {}) {
     if (!this.enabled) return;
     const now = performance.now();
     if (isBot) {
@@ -284,16 +298,17 @@ export class SoundEngine {
       if (now - this._lastStep < 110) return;
       this._lastStep = now;
     }
-    const gain = (isBot ? 0.36 : 0.46) * (sprint ? 1.35 : crouch ? 0.5 : 1) * this._distanceGain(distance, 38);
+    const gain = (isBot ? 0.4 : 0.52) * (sprint ? 1.3 : crouch ? 0.5 : 1) * (landing ? 1.5 : 1) * this._distanceGain(distance, 38);
     if (gain < 0.004) return;
     const hard = surface === 'concrete' || surface === 'asphalt' || surface === 'gravel';
     const jitter = 0.85 + Math.random() * 0.3;
-    // hentakan kaki
-    this._tone((hard ? 92 : 72) * jitter, 0.09, { type: 'sine', gain: gain * 0.85, slideTo: 42, pan, attack: 0.002 });
+    // hentakan bawah (terasa di dada)
+    this._noise(0.16, { type: 'lowpass', freq: (hard ? 280 : 210) * jitter, q: 0.75, gain: gain * 1.05, pan, attack: 0.001 });
+    this._tone((hard ? 90 : 68) * jitter, 0.11, { type: 'triangle', gain: gain * 0.95, slideTo: 40, pan, attack: 0.0015 });
     // gesekan telapak
-    this._noise(0.14, { type: 'bandpass', freq: (hard ? 1150 : 520) * jitter, q: 0.8, gain: gain * 0.7, pan, attack: 0.002 });
-    // butiran kerikil / debu
-    this._noise(0.07, { type: 'highpass', freq: hard ? 2600 : 1700, q: 0.8, gain: gain * (hard ? 0.3 : 0.18), pan, when: 0.008, attack: 0.001 });
+    this._noise(0.09, { type: 'bandpass', freq: (hard ? 620 : 380) * jitter, q: 0.85, gain: gain * 0.5, pan, attack: 0.0015 });
+    // butiran kerikil / debu tipis
+    this._noise(0.05, { type: 'highpass', freq: hard ? 1800 : 1200, q: 0.8, gain: gain * 0.1, pan, when: 0.008, attack: 0.001 });
   }
 
   throwGrenade() {
