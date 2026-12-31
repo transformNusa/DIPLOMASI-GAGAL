@@ -1,0 +1,29 @@
+{
+  "name": "diplomasi-gagal",
+  "version": "0.3.0",
+  "private": true,
+  "description": "DIPLOMASI GAGAL — web tactical shooter (bot skirmish) dengan identitas militer Indonesia. When Peace Fails, War Begins.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5190 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "play": "node server.mjs --open",
+    "serve": "node server.mjs",
+    "shot": "node tools/shot.mjs",
+    "test": "node tools/smoke.mjs",
+    "qa": "node tools/qa.mjs --mode full",
+    "playtest": "node tools/playtest.mjs",
+    "maps": "node tools/mapcheck.mjs"
+  },
+  "dependencies": {
+    "@fontsource/barlow": "^6.0.1",
+    "@fontsource/barlow-condensed": "^6.0.1",
+    "@fontsource/ibm-plex-mono": "^6.0.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1",
+    "vite": "^8.4.6"
+  }
+}

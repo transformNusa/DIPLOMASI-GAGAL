@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+    <meta name="theme-color" content="#070a09" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="DIPLOMASI GAGAL — tactical shooter web berlatar Indonesia. When Peace Fails, War Begins. Lawan bot di enam medan tempur, semua visual dan audio dibuat prosedural." />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>DIPLOMASI GAGAL — When Peace Fails, War Begins.</title>
+  </head>
+  <body>
+    <canvas id="gl" aria-label="Layar permainan DIPLOMASI GAGAL" tabindex="-1"></canvas>
+    <div id="fx-vignette" aria-hidden="true"></div>
+    <div id="weather" aria-hidden="true"></div>
+    <div id="fx-grain" aria-hidden="true"></div>
+    <div id="ui"></div>
+    <div id="app">
+      <div id="boot">
+        <div class="boot-mark">
+          <div class="boot-kicker">SATUAN GARUDA // SISTEM OPERASI TAKTIS</div>
+          <div class="boot-title">DIPLOMASI <span>GAGAL</span></div>
+          <div class="boot-sub">WHEN PEACE FAILS, WAR BEGINS.</div>
+          <div class="boot-bar"><i></i></div>
+          <div class="boot-status" id="boot-status">MENYALAKAN SISTEM…</div>
+        </div>
+      </div>
+    </div>
+    <noscript>
+      <div style="position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:#070a09;color:#ece6d8;font-family:sans-serif;text-align:center;padding:24px">
+        DIPLOMASI GAGAL membutuhkan JavaScript dan WebGL 2. Aktifkan JavaScript, lalu muat ulang halaman.
+      </div>
+    </noscript>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
